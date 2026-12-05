@@ -1736,7 +1736,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 
             var unknownKeyId = new MongoId("593962ca86f774068014d9af");
             var machineryKeyId = new MongoId("5937ee6486f77408994ba448");
-            var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");
+            var dorm206KeyId = new MongoId("5938603e86f77435642354f4");
             var dorm110KeyId = new MongoId("59136e1e86f774432f15d133");
             var dorm314KeyId = new MongoId("5780cf7f2459777de4559322");
             var backupHideoutKeyId = new MongoId("6398fd8ad3de3849057f5128");
@@ -1750,7 +1750,7 @@ public sealed class RaidLootReceiptTests(ITestOutputHelper output)
             var puzzleSecretExtractId = new MongoId("67e183377c6c2011970f3149");
 
             // Operation Aquarius - Part 1 (Dorm 206) is active, while Dorm 206 is excluded -> must be suppressed in receipt Rules!
-            var aquariusQuestId = new MongoId("59689ee586f7740d1570bbd5");
+            var aquariusQuestId = new MongoId("59689fbd86f7740d137ebfc4");
 
             void ConfigureOverrides(KeysInLootConfig cfg, bool debugLogs)
             {

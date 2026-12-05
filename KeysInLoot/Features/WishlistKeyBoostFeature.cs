@@ -17,7 +17,7 @@ public sealed class WishlistKeyBoostFeature : IKeyWeightFeature
 {
     private readonly IKeyCatalog? _keyCatalog;
 
-    public WishlistKeyBoostFeature(IKeyCatalog keyCatalog)
+    public WishlistKeyBoostFeature(IKeyCatalog? keyCatalog)
     {
         _keyCatalog = keyCatalog;
     }
@@ -94,16 +94,16 @@ public sealed class WishlistKeyBoostFeature : IKeyWeightFeature
         }
 
         Dictionary<MongoId, double>? rawByKey = null;
+        List<MongoId>? playerEligible = null;
         foreach (PlayerRaidState player in snapshot.ActivePlayers)
         {
-            int kp = CountPlayerEligibleUnownedWishlistKeys(player, catalogById, target, snapshot, settings);
-            if (kp <= 0)
+            if (player.WishlistedKeyIds is not { Count: > 0 } wishSet)
             {
                 continue;
             }
 
-            double playerBonus = baseBonus * Math.Min(1.0, (double)BalanceConstants.MaxEffectiveWishlistKeys / kp);
-            foreach (MongoId wishId in player.WishlistedKeyIds)
+            playerEligible?.Clear();
+            foreach (MongoId wishId in wishSet)
             {
                 if ((player.EligibleOwnedKeyIds != null && player.EligibleOwnedKeyIds.Contains(wishId))
                     || !catalogById.TryGetValue(wishId, out KeyDescriptor? wishDesc)
@@ -112,7 +112,19 @@ public sealed class WishlistKeyBoostFeature : IKeyWeightFeature
                     continue;
                 }
 
-                rawByKey ??= [];
+                playerEligible ??= [];
+                playerEligible.Add(wishId);
+            }
+
+            if (playerEligible is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            double playerBonus = baseBonus * Math.Min(1.0, (double)BalanceConstants.MaxEffectiveWishlistKeys / playerEligible.Count);
+            rawByKey ??= [];
+            foreach (MongoId wishId in playerEligible)
+            {
                 if (!rawByKey.TryGetValue(wishId, out double existing) || playerBonus > existing)
                 {
                     rawByKey[wishId] = playerBonus;

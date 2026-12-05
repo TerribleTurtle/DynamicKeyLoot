@@ -1875,8 +1875,7 @@ public sealed class RaidSnapshotAndSmartFeaturesTests
         Assert.Equal(1.06, soloSpamMult, precision: 6); // 1.0 + 1.5 * (8 / 200) = 1.06
 
         FrozenSet<MongoId> p1Focused = FrozenSet.Create(twoHundredKeys[0].Id, twoHundredKeys[1].Id);
-        FrozenSet<MongoId> p2Spam = twoHundredKeys.Skip(1).Select(static k => k.Id).Append(twoHundredKeys[2].Id).ToFrozenSet(); // 199 keys overlapping [1] -> wait: Make exact 200 keys overlapping [0]
-        p2Spam = twoHundredKeys.Select(static k => k.Id).ToFrozenSet(); // 200 keys overlapping both [0] and [1] -> S = 1.5 + 1.5 + 198 * 0.06 = 14.88 > 12.0
+        FrozenSet<MongoId> p2Spam = twoHundredKeys.Select(static k => k.Id).ToFrozenSet(); // 200 keys overlapping both [0] and [1] -> S = 1.5 + 1.5 + 198 * 0.06 = 14.88 > 12.0
         var fikaAntiGriefSnap = new RaidSnapshot(
             "bigmap",
             22,
