@@ -69,9 +69,10 @@ Everyday settings sit at the top of `config.jsonc` and work on every preset:
 | `spawnWeightMultiplier` | `1.0` | Scales container key odds globally (`1.5` gives about 35% to 48% more keys; `0.5` cuts them roughly in half). |
 | `banKeysFromFlea` / `banKeysFromFence` | `false` | Blocks all cataloged keys and keycards from the Flea Market or Fence for self-found runs without disabling the rest of the Flea. |
 | `mapMultipliers` | `customs: 1.20`, `laboratory: 1.25`, `labyrinth: 1.25` | Per-map container multipliers using map slugs, EFT internal IDs, or modded map IDs. |
+| `excludedKeys` / `keyMultipliers` | `[]` / `{}` | Per-key 24-hex template ID exclusions and multipliers (`0.0` to `1000.0`; IDs listed in `data/key_catalog.jsonc`) across containers and non-guaranteed world spawns. |
 | `debugLogs` | `false` | Logs a short per-raid loot receipt (session mode, active rules, container/loose stats, and spawned keys). |
 
-Open `config.jsonc` for inline comments and editor autocomplete covering all 13 map slugs, per-container multipliers, smart-rule overrides, and `Custom` mode.
+Open `config.jsonc` for inline comments and editor autocomplete covering all 13 map slugs, per-container multipliers, per-key overrides, smart-rule overrides, and `Custom` mode.
 
 ### Keep your settings across updates (`config.user.jsonc`)
 
@@ -85,7 +86,7 @@ Extracting a new release zip overwrites `config.jsonc`. To keep your tweaks acro
 }
 ```
 
-Comments and trailing commas work the same as in `config.jsonc`, and `configVersion` is optional (if you include it, set it to `4`). Nested objects such as `mapMultipliers`, `containerMultipliers`, and `custom` merge key by key; arrays replace the base list, and setting a Section 3 smart rule to `null` resets it to the active preset's default. If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and uses `config.jsonc`.
+Comments and trailing commas work the same as in `config.jsonc`, and `configVersion` is optional (if you include it, set it to `4`). Nested objects such as `mapMultipliers`, `containerMultipliers`, `keyMultipliers`, and `custom` merge key by key (`null` inside `keyMultipliers` clears an entry from `config.jsonc`), arrays such as `excludedKeys` replace the base list, and setting a Section 3 smart rule to `null` resets it to the active preset's default. If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and uses `config.jsonc`.
 
 ## Mod compatibility
 

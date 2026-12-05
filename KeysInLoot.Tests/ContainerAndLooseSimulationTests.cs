@@ -1963,6 +1963,424 @@ public sealed class ContainerAndLooseSimulationTests
         Assert.Equal(0.95, clampedPerSlotShare, precision: 4);
     }
 
+    [Fact]
+    public async Task ContainerLoot_PerKeyOverrides_ShouldApplyPostM1WithoutClutterInflation_ScaleBeyond15x_Enforce095SlotShare_AndHonorUnknownKeyFloor()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var dorm314Id = new MongoId("5780cf7f2459777de4559322");
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+
+        // 1. Baseline vs banning all 195 non-Apex keys: KeyCatalog stays 217, Stage 1/2 M1 stays invariant,
+        //    and unboosted Dorm 314 raw weight relative to non-key items does NOT inflate by 147.5x!
+        var baseCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
+        Assert.Equal(217, baseCtx.KeyCatalog.Keys.Count);
+
+        string[] nonApexIds = baseCtx.KeyCatalog.Keys
+            .Where(static k => k.Rarity != KeyRarity.Apex)
+            .Select(static k => k.Id.ToString())
+            .ToArray();
+        Assert.Equal(195, nonApexIds.Length);
+
+        var clutterBannedCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            cfg => cfg.ExcludedKeys = [.. nonApexIds]);
+
+        // Catalog stays unfiltered (217) so PartitionBaselinePool, Flea/Fence blacklists, and receipts remain intact
+        Assert.Equal(217, clutterBannedCtx.KeyCatalog.Keys.Count);
+
+        ItemDistribution[] baseWoodsJacket = baseCtx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.ToArray();
+        ItemDistribution[] bannedWoodsJacket = clutterBannedCtx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.ToArray();
+
+        Assert.DoesNotContain(
+            bannedWoodsJacket,
+            d => clutterBannedCtx.KeyCatalog.ById.TryGetValue(d.Tpl, out KeyDescriptor? kd) && kd.Rarity != KeyRarity.Apex);
+
+        float baseDorm314Weight = Assert.Single(baseWoodsJacket, d => d.Tpl == dorm314Id).RelativeProbability!.Value;
+        float bannedDorm314Weight = Assert.Single(bannedWoodsJacket, d => d.Tpl == dorm314Id).RelativeProbability!.Value;
+        Assert.Equal(baseDorm314Weight, bannedDorm314Weight, precision: 3);
+
+        var baseMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(baseCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        var bannedMetrics = ContainerLootSimulator.ComputeAnalyticalMetrics(clutterBannedCtx, "woods", "Jacket", BalanceConstants.StandardJacketTemplateId);
+        Assert.InRange(bannedMetrics.ExpectedApexPer100 / baseMetrics.ExpectedApexPer100, 1.0, 1.25); // ~1.17x from fewer total key draws, NEVER 147x!
+
+        // Also verify !anyFilterActive branch (Maniac with Quest=OFF & Owned=OFF) honors excludedKeys & keyMultipliers with 0 ClampHits
+        var noFilterCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Maniac",
+            cfg =>
+            {
+                cfg.EnableQuestKeyBoost = false;
+                cfg.EnableOwnedKeyDampening = false;
+                cfg.ExcludedKeys = [unknownKeyId.ToString()];
+                cfg.KeyMultipliers = new Dictionary<string, double?> { [dorm314Id.ToString()] = 4.0 };
+            });
+        ItemDistribution[] noFilterWoodsJacket = noFilterCtx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.ToArray();
+        Assert.DoesNotContain(noFilterWoodsJacket, d => d.Tpl == unknownKeyId);
+
+        // 2. Per-key multiplier applies OUTSIDE MaxCombinedKeyMultiplier (15x clamps smart rules only; excluded keys record 0 ClampHits)
+        var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");
+        MongoId aquariusQuestId = baseCtx.KeyCatalog.ById[dorm206Id].QuestIds.First();
+        var questSnap = new RaidSnapshot(
+            "woods",
+            PartyLevel: 42,
+            [new PlayerRaidState(42, FrozenSet.Create(aquariusQuestId), FrozenSet<MongoId>.Empty)]);
+
+        ResolvedSettings excludedQuestSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            MaxCombinedKeyMultiplier = 2.0,
+            QuestKeyBoostMultiplier = 10.0,
+            ExcludedKeys = [dorm206Id.ToString()]
+        });
+        ContainerWeightResult excludedQuestRes = baseCtx.WeightPipeline.EvaluateContainer(
+            baseCtx.KeyCatalog.Keys,
+            ContainerFamily.Jacket,
+            questSnap,
+            excludedQuestSettings);
+        Assert.Equal(0, excludedQuestRes.ClampHits); // Excluded key must not register ClampHits!
+
+        ResolvedSettings boostedSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            MaxCombinedKeyMultiplier = 2.0,
+            QuestKeyBoostMultiplier = 10.0,
+            KeyMultipliers = new Dictionary<string, double?> { [dorm206Id.ToString()] = 50.0 }
+        });
+        ContainerWeightResult boostedRes = baseCtx.WeightPipeline.EvaluateContainer(
+            baseCtx.KeyCatalog.Keys,
+            ContainerFamily.Jacket,
+            questSnap,
+            boostedSettings);
+        Assert.Equal(1, boostedRes.ClampHits);
+        int dorm206Idx = baseCtx.KeyCatalog.Keys.ToList().FindIndex(k => k.Id == dorm206Id);
+        ContainerWeightResult neutralQuestRes = baseCtx.WeightPipeline.EvaluateContainer(
+            baseCtx.KeyCatalog.Keys,
+            ContainerFamily.Jacket,
+            new RaidSnapshot("woods", PartyLevel: 42, [new PlayerRaidState(42, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]),
+            ConfigLoader.Resolve(new KeysInLootConfig { Preset = "Balanced" }));
+        // Smart stack (10.0) clamped to 2.0, then multiplied by 50.0 outside clamp -> exact 100.0x!
+        Assert.Equal(100.0, boostedRes.FinalWeights[dorm206Idx] / neutralQuestRes.FinalWeights[dorm206Idx], precision: 6);
+
+        // 3. Post-Stage-3 0.95 container slot-share guard: extreme 1000x boosts never wipe out all non-key barter loot
+        Dictionary<string, double?> extremeBoosts = baseCtx.KeyCatalog.Keys
+            .Where(static k => k.Rarity == KeyRarity.Common)
+            .Take(25)
+            .ToDictionary(static k => k.Id.ToString(), static _ => (double?)1000.0);
+        KeyDescriptor boostedSample = baseCtx.KeyCatalog.Keys.First(static k => k.Rarity == KeyRarity.Common);
+        KeyDescriptor unboostedSample = baseCtx.KeyCatalog.Keys.Where(static k => k.Rarity == KeyRarity.Common).Skip(30).First();
+
+        var extremeBoostCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Maniac",
+            cfg =>
+            {
+                cfg.EnableHomeMapBoost = false;
+                cfg.KeyMultipliers = extremeBoosts;
+            });
+        var guardedJacket = ContainerLootSimulator.ComputeAnalyticalMetrics(
+            extremeBoostCtx,
+            "woods",
+            "Jacket",
+            BalanceConstants.StandardJacketTemplateId);
+        double guardedKeyShare = guardedJacket.TotalKeyAndKeycardWeight / guardedJacket.TotalPoolWeight;
+        Assert.Equal(BalanceConstants.MaxContainerPerSlotKeyShare, guardedKeyShare, precision: 4); // 95% ceiling, >= 5% barter loot kept!
+
+        ItemDistribution[] guardedItems = extremeBoostCtx.Environment.LocationTable.Woods!.StaticLoot!.Value![BalanceConstants.StandardJacketTemplateId].ItemDistribution!.ToArray();
+        double wBoosted = Assert.Single(guardedItems, d => d.Tpl == boostedSample.Id).RelativeProbability!.Value;
+        double wUnboosted = Assert.Single(guardedItems, d => d.Tpl == unboostedSample.Id).RelativeProbability!.Value;
+        Assert.InRange(wBoosted / wUnboosted, 999.0, 1001.0); // Proportional downscaling preserves exact 1000:1 relative odds!
+
+        // 4. Unknown key (593962ca86f774068014d9af) native quest floor on Customs Dead Scav:
+        //    excludedKeys / 0.0 skips floor completely; 0 < userMult < 1 scales effectiveShare = vanillaShare * userMult smoothly (even < 1%!).
+        var baselineZeroDeadScavCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+            snapshot,
+            "Balanced",
+            cfg => cfg.SpawnWeightMultiplier = 0.0,
+            mapId => new RaidSnapshot(mapId, 10, [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]));
+        ItemDistribution[] baseDsItems = baselineZeroDeadScavCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!.ToArray();
+        double baseUnknownShare = Assert.Single(baseDsItems, d => d.Tpl == unknownKeyId).RelativeProbability!.Value
+                                  / baseDsItems.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+        Assert.InRange(baseUnknownShare, 0.0518, 0.0521); // ~5.193%
+
+        foreach (Action<KeysInLootConfig> excludeUnknown in new Action<KeysInLootConfig>[]
+                 {
+                     cfg => { cfg.SpawnWeightMultiplier = 0.0; cfg.ExcludedKeys = [unknownKeyId.ToString()]; },
+                     cfg => { cfg.SpawnWeightMultiplier = 0.0; cfg.KeyMultipliers = new Dictionary<string, double?> { [unknownKeyId.ToString()] = 0.0 }; }
+                 })
+        {
+            var exclUnknownCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+                snapshot,
+                "Balanced",
+                excludeUnknown,
+                mapId => new RaidSnapshot(mapId, 10, [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]));
+            ItemDistribution[] exclDsItems = exclUnknownCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!.ToArray();
+            Assert.DoesNotContain(exclDsItems, d => d.Tpl == unknownKeyId);
+        }
+
+        foreach (double subOneMult in new[] { 0.50, 0.10 })
+        {
+            bool ownsUnknown = false;
+            var dampUnknownCtx = await ContainerLootSimulator.ExecuteModInMemoryAsync(
+                snapshot,
+                "Balanced",
+                cfg =>
+                {
+                    cfg.SpawnWeightMultiplier = 0.0;
+                    cfg.KeyMultipliers = new Dictionary<string, double?> { [unknownKeyId.ToString()] = subOneMult };
+                },
+                mapId => new RaidSnapshot(
+                    mapId,
+                    10,
+                    [new PlayerRaidState(10, FrozenSet<MongoId>.Empty, ownsUnknown ? FrozenSet.Create(unknownKeyId) : FrozenSet<MongoId>.Empty)]));
+
+            ItemDistribution[] dampDsItems = dampUnknownCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!.ToArray();
+            double dampUnknownShare = Assert.Single(dampDsItems, d => d.Tpl == unknownKeyId).RelativeProbability!.Value
+                                      / dampDsItems.Sum(static d => (double)(d.RelativeProbability ?? 0f));
+            Assert.Equal(baseUnknownShare * subOneMult, dampUnknownShare, precision: 5);
+
+            // Once owned, floor releases completely
+            ownsUnknown = true;
+            ItemDistribution[] ownedDsItems = dampUnknownCtx.Environment.LocationTable.Bigmap!.StaticLoot!.Value![BalanceConstants.StandardDeadScavTemplateId].ItemDistribution!.ToArray();
+            Assert.DoesNotContain(ownedDsItems, d => d.Tpl == unknownKeyId);
+        }
+    }
+
+    [Fact]
+    public async Task LooseLoot_PerKeyOverrides_ShouldZeroNonGuaranteedPureAndMixed_PreserveGuaranteed_ScalePureAndMultiKeyMixed_AndRespectBoostOffGate()
+    {
+        var snapshot = SptDatabaseLoader.LoadGoldenFixture();
+        var dorm314Id = new MongoId("5780cf7f2459777de4559322");
+        var dorm206Id = new MongoId("5780cfa52459777dfb276eb1");
+        var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+        var gpuId = new MongoId("57347ca924597744596b4e71");
+
+        var ctx = await ContainerLootSimulator.ExecuteModInMemoryAsync(snapshot, "Balanced");
+        KeyDescriptor dorm206Desc = ctx.KeyCatalog.ById[dorm206Id];
+        MongoId aquariusQuestId = dorm206Desc.QuestIds.First();
+
+        // 1. EvaluateLooseMultiplier short-circuits excluded keys with wasClamped = false and applies user mult outside MaxCombinedKeyMultiplier
+        var questSnap = new RaidSnapshot(
+            "bigmap",
+            PartyLevel: 42,
+            [new PlayerRaidState(42, FrozenSet.Create(aquariusQuestId), FrozenSet<MongoId>.Empty)]);
+
+        ResolvedSettings exclLooseSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            MaxCombinedKeyMultiplier = 2.0,
+            QuestKeyBoostMultiplier = 10.0,
+            ExcludedKeys = [dorm206Id.ToString()]
+        });
+        Assert.Equal(0.0, ctx.WeightPipeline.EvaluateLooseMultiplier(dorm206Desc, questSnap, exclLooseSettings, out bool exclWasClamped));
+        Assert.False(exclWasClamped);
+
+        ResolvedSettings boostLooseSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            MaxCombinedKeyMultiplier = 2.0,
+            QuestKeyBoostMultiplier = 10.0,
+            KeyMultipliers = new Dictionary<string, double?> { [dorm206Id.ToString()] = 25.0 }
+        });
+        Assert.Equal(50.0, ctx.WeightPipeline.EvaluateLooseMultiplier(dorm206Desc, questSnap, boostLooseSettings, out bool boostWasClamped), precision: 6);
+        Assert.True(boostWasClamped); // Smart rule 10.0 > 2.0 was clamped, then * 25.0 = 50.0
+
+        // 2. Pure, Guaranteed, Single-Key Mixed, Multi-Key Mixed, and Zero-NonKey Mixed behavior
+        var syntheticLoose = new LooseLoot
+        {
+            SpawnpointCount = new SpawnpointCount { Mean = 5.0, Std = 0.0 },
+            SpawnpointsForced =
+            [
+                new Spawnpoint
+                {
+                    LocationId = "forced_spawnpoint_excl",
+                    Probability = 1.0,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "forced_tpl",
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000001"), ComposedKey = "ck_f", Template = unknownKeyId }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_f" }, RelativeProbability = 1.0 }]
+                }
+            ],
+            Spawnpoints =
+            [
+                // (a) Non-guaranteed Pure excluded -> omitted
+                new Spawnpoint
+                {
+                    LocationId = "pure_excl",
+                    Probability = 0.05,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "pure_excl",
+                        IsAlwaysSpawn = false,
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000002"), ComposedKey = "ck_pe", Template = unknownKeyId }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_pe" }, RelativeProbability = 3.0 }]
+                },
+                // (b) Guaranteed Pure (IsAlwaysSpawn=true, Prob=0.30) excluded -> preserved with restored baseline weight
+                new Spawnpoint
+                {
+                    LocationId = "pure_always_excl",
+                    Probability = 0.30,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "pure_always_excl",
+                        IsAlwaysSpawn = true,
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000003"), ComposedKey = "ck_pa", Template = unknownKeyId }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_pa" }, RelativeProbability = 7.0 }]
+                },
+                // (c) Guaranteed Pure (IsAlwaysSpawn=false, Prob=1.0) excluded -> preserved
+                new Spawnpoint
+                {
+                    LocationId = "pure_prob1_excl",
+                    Probability = 1.0,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "pure_prob1_excl",
+                        IsAlwaysSpawn = false,
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000004"), ComposedKey = "ck_p1", Template = unknownKeyId }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_p1" }, RelativeProbability = 4.0 }]
+                },
+                // (d) Non-guaranteed Pure boosted (dorm206 at 10x, baseProb=0.01, LooseKeyMultiplier=4.0 -> m=40.0, cap=0.15)
+                new Spawnpoint
+                {
+                    LocationId = "pure_boosted",
+                    Probability = 0.01,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "pure_boosted",
+                        IsAlwaysSpawn = false,
+                        Items = [new SptLootItem { Id = new MongoId("680000000000000000000005"), ComposedKey = "ck_pb", Template = dorm206Id }]
+                    },
+                    ItemDistribution = [new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_pb" }, RelativeProbability = 1.0 }]
+                },
+                // (e) Mixed with excluded key + GPU -> retained, key RelProb = 0, GPU 100% preserved
+                new Spawnpoint
+                {
+                    LocationId = "mixed_excl_gpu",
+                    Probability = 0.20,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "mixed_excl_gpu",
+                        IsAlwaysSpawn = false,
+                        Items =
+                        [
+                            new SptLootItem { Id = new MongoId("680000000000000000000006"), ComposedKey = "ck_mek", Template = unknownKeyId },
+                            new SptLootItem { Id = new MongoId("680000000000000000000007"), ComposedKey = "ck_meg", Template = gpuId }
+                        ]
+                    },
+                    ItemDistribution =
+                    [
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mek" }, RelativeProbability = 20.0 },
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_meg" }, RelativeProbability = 80.0 }
+                    ]
+                },
+                // (f) Single-key Mixed boosted (dorm206 at 10x + GPU) -> stays 1.0x (20 / 80 preserved)
+                new Spawnpoint
+                {
+                    LocationId = "mixed_single_boost",
+                    Probability = 0.20,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "mixed_single_boost",
+                        IsAlwaysSpawn = false,
+                        Items =
+                        [
+                            new SptLootItem { Id = new MongoId("680000000000000000000008"), ComposedKey = "ck_msk", Template = dorm206Id },
+                            new SptLootItem { Id = new MongoId("680000000000000000000009"), ComposedKey = "ck_msg", Template = gpuId }
+                        ]
+                    },
+                    ItemDistribution =
+                    [
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_msk" }, RelativeProbability = 20.0 },
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_msg" }, RelativeProbability = 80.0 }
+                    ]
+                },
+                // (g) Multi-key Mixed boosted (dorm206 at 10x, dorm314 at 1x, + GPU) -> total key mass stays 20.0, intra-key shifts 10:1!
+                new Spawnpoint
+                {
+                    LocationId = "mixed_multi_boost",
+                    Probability = 0.20,
+                    Template = new SpawnpointTemplate
+                    {
+                        Id = "mixed_multi_boost",
+                        IsAlwaysSpawn = false,
+                        Items =
+                        [
+                            new SptLootItem { Id = new MongoId("68000000000000000000000a"), ComposedKey = "ck_mm1", Template = dorm206Id },
+                            new SptLootItem { Id = new MongoId("68000000000000000000000b"), ComposedKey = "ck_mm2", Template = dorm314Id },
+                            new SptLootItem { Id = new MongoId("68000000000000000000000c"), ComposedKey = "ck_mmg", Template = gpuId }
+                        ]
+                    },
+                    ItemDistribution =
+                    [
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mm1" }, RelativeProbability = 10.0 },
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mm2" }, RelativeProbability = 10.0 },
+                        new LooseLootItemDistribution { ComposedKey = new ComposedKey { Key = "ck_mmg" }, RelativeProbability = 80.0 }
+                    ]
+                }
+            ]
+        };
+
+        var neutralSnap = new RaidSnapshot("bigmap", PartyLevel: 22, [new PlayerRaidState(22, FrozenSet<MongoId>.Empty, FrozenSet<MongoId>.Empty)]);
+        ResolvedSettings overrideSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            EnableLevelScaling = false,
+            ExcludedKeys = [unknownKeyId.ToString()],
+            KeyMultipliers = new Dictionary<string, double?> { [dorm206Id.ToString()] = 10.0 }
+        });
+
+        LooseLoot transformed = ctx.LooseLootFeature.BuildTransformedLooseLoot(syntheticLoose, neutralSnap, overrideSettings);
+        Assert.Single(transformed.SpawnpointsForced!); // SpawnpointsForced preserved untouched
+
+        Spawnpoint[] retained = transformed.Spawnpoints!.ToArray();
+        Assert.DoesNotContain(retained, static sp => sp.LocationId == "pure_excl");
+
+        Spawnpoint alwaysSpot = Assert.Single(retained, static sp => sp.LocationId == "pure_always_excl");
+        Assert.Equal(0.30, alwaysSpot.Probability!.Value, precision: 9);
+        Assert.Equal(7.0, alwaysSpot.ItemDistribution!.Single().RelativeProbability!.Value, precision: 9);
+
+        Spawnpoint prob1Spot = Assert.Single(retained, static sp => sp.LocationId == "pure_prob1_excl");
+        Assert.Equal(1.0, prob1Spot.Probability!.Value, precision: 9);
+        Assert.Equal(4.0, prob1Spot.ItemDistribution!.Single().RelativeProbability!.Value, precision: 9);
+
+        Spawnpoint boostedPure = Assert.Single(retained, static sp => sp.LocationId == "pure_boosted");
+        double expectedPureProb = LooseLootFeature.ComputeSaturatedLooseProbability(0.01, 4.0 * 10.0, 0.15);
+        Assert.Equal(expectedPureProb, boostedPure.Probability!.Value, precision: 9);
+
+        Spawnpoint mixedExcl = Assert.Single(retained, static sp => sp.LocationId == "mixed_excl_gpu");
+        Assert.Equal(0.20, mixedExcl.Probability!.Value, precision: 9);
+        LooseLootItemDistribution[] mixedExclDists = mixedExcl.ItemDistribution!.ToArray();
+        Assert.Equal(0.0, mixedExclDists[0].RelativeProbability!.Value, precision: 9);
+        Assert.Equal(80.0, mixedExclDists[1].RelativeProbability!.Value, precision: 9);
+
+        Spawnpoint mixedSingle = Assert.Single(retained, static sp => sp.LocationId == "mixed_single_boost");
+        LooseLootItemDistribution[] mixedSingleDists = mixedSingle.ItemDistribution!.ToArray();
+        Assert.Equal(20.0, mixedSingleDists[0].RelativeProbability!.Value, precision: 9);
+        Assert.Equal(80.0, mixedSingleDists[1].RelativeProbability!.Value, precision: 9);
+
+        Spawnpoint mixedMulti = Assert.Single(retained, static sp => sp.LocationId == "mixed_multi_boost");
+        LooseLootItemDistribution[] mixedMultiDists = mixedMulti.ItemDistribution!.ToArray();
+        Assert.Equal(20.0, mixedMultiDists[0].RelativeProbability!.Value + mixedMultiDists[1].RelativeProbability!.Value, precision: 9);
+        Assert.Equal(10.0, mixedMultiDists[0].RelativeProbability!.Value / mixedMultiDists[1].RelativeProbability!.Value, precision: 6);
+        Assert.Equal(80.0, mixedMultiDists[2].RelativeProbability!.Value, precision: 9);
+
+        // 3. enableLooseKeyBoost: false remains a strict zero-touch loose-loot gate even when overrides are configured
+        ResolvedSettings boostOffSettings = ConfigLoader.Resolve(new KeysInLootConfig
+        {
+            Preset = "Balanced",
+            EnableLooseKeyBoost = false,
+            ExcludedKeys = [unknownKeyId.ToString()],
+            KeyMultipliers = new Dictionary<string, double?> { [dorm206Id.ToString()] = 10.0 }
+        });
+        LooseLoot untouched = ctx.LooseLootFeature.BuildTransformedLooseLoot(syntheticLoose, neutralSnap, boostOffSettings);
+        Assert.Same(syntheticLoose, untouched);
+    }
+
     private sealed class CountingEnumerable<T>(IReadOnlyList<T> items) : IEnumerable<T>
     {
         private int _enumerationCount;

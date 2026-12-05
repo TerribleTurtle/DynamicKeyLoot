@@ -115,7 +115,7 @@
   "maxLooseKeyProbability": null,
 
   // ==========================================================================
-  // 4. PER-MAP & PER-CONTAINER MULTIPLIERS (OPTIONAL FINE-TUNING)
+  // 4. PER-MAP, PER-CONTAINER & PER-KEY OVERRIDES (OPTIONAL FINE-TUNING)
   // ==========================================================================
   // Case-insensitive map multipliers merged over built-in defaults.
   // Customs gets 1.20x (keeps Dorms Jackets slightly above vanilla at 17.5/100 on Balanced)
@@ -141,6 +141,19 @@
   //   Drawers:  "drawer", "drawers", "filingCabinet", "filingCabinetDrawer"
   //   Safes:    "safe", "safes"
   "containerMultipliers": {},
+
+  // Optional list of 24-hex key/keycard template IDs to exclude from random container drops
+  // and non-guaranteed world spawns (works on every preset; forced/100% spawns stay intact).
+  // Find exact IDs in data/key_catalog.jsonc (for example "5780cf7f2459777de4559322" = Dorm 314).
+  "excludedKeys": [],
+
+  // Optional per-key multipliers by 24-hex template ID (0.0 - 1000.0; 0.0 excludes the key;
+  // set an ID to null in config.user.jsonc to clear an entry from config.jsonc).
+  // Applies after the 15x smart-rule cap across containers and non-guaranteed world spawns
+  // without shifting other keys' baseline container calibration.
+  // Note: Boosts cannot unlock keys in containers where their tier ratio is 0.0 (such as Common
+  // keys in Safes or Colored Keycards outside Safes on Hardcore/Balanced) or override 1-per-raid caps.
+  "keyMultipliers": {},
 
   // ==========================================================================
   // 5. CUSTOM PRESET SETTINGS (USED ONLY WHEN "preset": "Custom")
