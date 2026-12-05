@@ -144,7 +144,8 @@
   "questKeyBoostMultiplier": null,
 
   // Lifts ultra-low (0.05%-0.3%) static world key spawns toward maxLooseKeyProbability and
-  // scales non-guaranteed spots by level, active quests, and owned-key rules.
+  // scales non-guaranteed spots by level, active quests, owned-key rules, and optional wishlist
+  // or Bad-Luck Protection boosts.
   // Spots already >= maxLooseKeyProbability are never boosted higher (early-level scaling and
   // anti-dupe still apply if non-guaranteed). 100% guaranteed spawns stay at 100%, and mixed
   // valuable spots (Giving Tree, Marked Rooms) keep 100% of their vanilla GPU/LedX rates.

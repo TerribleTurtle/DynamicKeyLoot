@@ -114,7 +114,7 @@
         "null"
       ],
       "default": null,
-      "description": "Boosts door keys needed for active quests you have accepted when at least one active player still lacks a usable copy."
+      "description": "Boosts door keys needed for active quests you have accepted when at least one active player still lacks a usable copy (stops automatically once a quest finishes or a handover key is turned in mid-quest)."
     },
     "questKeyBoostMultiplier": {
       "type": [
@@ -131,7 +131,7 @@
         "null"
       ],
       "default": null,
-      "description": "Lifts ultra-low world key spawns smoothly toward maxLooseKeyProbability while scaling non-guaranteed key spots with level, active quest, and owned-key rules (mixed valuable spots like Giving Tree and Marked Rooms keep 100% of their non-key drop rates)."
+      "description": "Lifts ultra-low world key spawns smoothly toward maxLooseKeyProbability while scaling non-guaranteed key spots with level, active quest, owned-key, and optional wishlist or Bad-Luck Protection rules (mixed valuable spots like Giving Tree and Marked Rooms keep 100% of their non-key drop rates)."
     },
     "looseKeyMultiplier": {
       "type": [
@@ -140,7 +140,7 @@
       ],
       "minimum": 0.0,
       "default": null,
-      "description": "Base multiplier combined with per-key smart rules (level, owned-key reduction, active quest) for non-guaranteed key-only world spawns (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual/Maniac)."
+      "description": "Base multiplier combined with per-key smart rules (level, owned-key reduction, active quest, and optional wishlist or Bad-Luck Protection boosts) for non-guaranteed key-only world spawns (null = preset: 3.0 Hardcore, 4.0 Balanced, 8.0 Casual/Maniac)."
     },
     "maxLooseKeyProbability": {
       "type": [

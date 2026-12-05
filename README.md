@@ -13,6 +13,7 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
 - Lifted world key spawns: Static world spawns below 0.3% rise along a smooth curve toward each preset's cap. Generous spawns are never boosted higher, and mixed GPU or LedX spots keep 100% of their non-key drop share.
 - Protected key spawns: Focused vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, even at 0x global or map multipliers (unless you explicitly exclude that key). Single-copy (1-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so a container roll never eats their world spawn.
 - Solo and FIKA co-op: Install on the server only. Solo raids isolate your profile automatically; FIKA co-op raids (including Headless hosts and transits) combine all active players in your squad.
+- Optional key-hunting helpers (off by default): Focus unowned keys starred on your in-game EFT Wishlist (with an 8-key anti-inflation cap) or ramp odds for stubborn active quest keys across dry raids while leaving Marked keys and Colored Keycards untouched by default.
 
 ## Install
 
@@ -146,7 +147,7 @@ How overrides merge (comments and trailing commas work; `configVersion` is optio
 
 - Nested objects (`mapMultipliers`, `containerMultipliers`, `keyMultipliers`, `custom`) merge key by key, so adding `"woods": 1.5` keeps Customs, Labs, and Labyrinth at their defaults. Set a key ID to `null` in `keyMultipliers` to clear a base entry; use `1.0` instead of `null` in `mapMultipliers` or `containerMultipliers`.
 - Arrays like `excludedKeys` replace the base list wholesale (use `"excludedKeys": []` to clear base exclusions).
-- Setting a smart-rule option (like `enableLevelScaling` or `ownedKeyMultiplier`) to `null` resets it to your active preset's default.
+- Setting a Section 3 smart-rule option (like `enableLevelScaling` or `ownedKeyMultiplier`) to `null` resets it to your active preset's default (Section 1 and Section 2 toggles and multipliers must use explicit values, not `null`).
 
 If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and falls back to `config.jsonc`.
 
