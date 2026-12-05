@@ -30,6 +30,7 @@ using SPTarkov.Server.Core.Services.Server;
 using SPTarkov.Server.Core.Utils;
 using SPTarkov.Server.Core.Utils.Cloners;
 using SPTarkov.Server.Core.Utils.Json;
+using Xunit.Abstractions;
 using PmcInfo = SPTarkov.Server.Core.Models.Eft.Common.Tables.Info;
 using ProfileInfoModel = SPTarkov.Server.Core.Models.Eft.Profile.Info;
 
@@ -39,9 +40,10 @@ namespace KeysInLoot.Tests;
 public sealed class HarmonyLootReceiptCollectionDefinition;
 
 [Collection("HarmonyLootReceipt")]
-public sealed class RaidLootReceiptTests
+public sealed class RaidLootReceiptTests(ITestOutputHelper output)
 {
     private const string ReceiptHarmonyId = "com.musicmaniac.keysinloot.receipt";
+    private readonly ITestOutputHelper _output = output;
 
     [Fact]
     public async Task ZeroOverheadGate_WhenDisabledOrDebugLogsFalse_ShouldApplyZeroPatches_ZeroObservers_AndNeverLoad0Harmony()
@@ -1715,6 +1717,278 @@ public sealed class RaidLootReceiptTests
             Assert.Equal(tot, raritySum);
             Assert.Equal(tot, shownCopiesSum + remCopies);
             Assert.True(remTpls >= 4 && remCopies > remTpls);
+        }
+        finally
+        {
+            RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        }
+    }
+
+    [SptDataFact]
+    public async Task LiveSptPerKeyOverridesReceipt_ShouldPreserve1To1PoolAndRaidParity_ZeroGeneratorWarnings_AndBoundedOverrideReceipts()
+    {
+        RaidLootReceiptFeature.ResetGlobalPatchForTest();
+        try
+        {
+            string sptDataPath = Environment.GetEnvironmentVariable("SPT_DATA_PATH")!;
+            Assert.False(string.IsNullOrWhiteSpace(sptDataPath));
+            Assert.True(Directory.Exists(sptDataPath));
+
+            var unknownKeyId = new MongoId("593962ca86f774068014d9af");
+            var machineryKeyId = new MongoId("5937ee6486f77408994ba448");
+            var dorm206KeyId = new MongoId("5780cfa52459777dfb276eb1");
+            var dorm110KeyId = new MongoId("59136e1e86f774432f15d133");
+            var dorm314KeyId = new MongoId("5780cf7f2459777de4559322");
+            var backupHideoutKeyId = new MongoId("6398fd8ad3de3849057f5128");
+            var labsAccessCardId = new MongoId("5c94bbff86f7747ee735c08f");
+            var redKeycardId = new MongoId("5c1d0efb86f7744baf2e7b7b");
+            var blueKeycardId = new MongoId("5c1d0c5f86f7744bb2683cf0");
+            var corpseRoomKeyId = new MongoId("679bab714e9ca6b3d80586b4");
+            var relaxationKeyId = new MongoId("6582dbf0b8d7830efc45016f");
+            var skybridgeKeyId = new MongoId("63a39e1d234195315d4020bd");
+            var labsResidentialCardId = new MongoId("6711039f9e648049e50b3307");
+            var puzzleSecretExtractId = new MongoId("67e183377c6c2011970f3149");
+
+            // Operation Aquarius - Part 1 (Dorm 206) is active, while Dorm 206 is excluded -> must be suppressed in receipt Rules!
+            var aquariusQuestId = new MongoId("59689ee586f7740d1570bbd5");
+
+            void ConfigureOverrides(KeysInLootConfig cfg, bool debugLogs)
+            {
+                cfg.DebugLogs = debugLogs;
+                cfg.ExcludedKeys =
+                [
+                    dorm206KeyId.ToString(),
+                    relaxationKeyId.ToString(),
+                    blueKeycardId.ToString(),
+                    puzzleSecretExtractId.ToString(),
+                ];
+                cfg.KeyMultipliers = new Dictionary<string, double?>
+                {
+                    [skybridgeKeyId.ToString()] = 0.0,
+                    [labsResidentialCardId.ToString()] = 0.0,
+                    [dorm110KeyId.ToString()] = 0.10,
+                    [unknownKeyId.ToString()] = 0.25,
+                    [backupHideoutKeyId.ToString()] = 0.50,
+                    [labsAccessCardId.ToString()] = 1.0,
+                    [dorm314KeyId.ToString()] = 10.0,
+                    [machineryKeyId.ToString()] = 1000.0,
+                    [redKeycardId.ToString()] = 1000.0,
+                    [corpseRoomKeyId.ToString()] = 1000.0,
+                };
+            }
+
+            RaidSnapshot MakeSnap(string mapId) => new(
+                mapId,
+                PartyLevel: 24,
+                [new PlayerRaidState(24, FrozenSet.Create(aquariusQuestId), FrozenSet<MongoId>.Empty)]);
+
+            var harnessOff = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: cfg => ConfigureOverrides(cfg, debugLogs: false),
+                snapshotFactory: MakeSnap);
+
+            var harnessOn = await RealSptRaidEngineHarness.CreateAsync(
+                sptDataPath,
+                presetName: "Balanced",
+                configure: cfg => ConfigureOverrides(cfg, debugLogs: true),
+                snapshotFactory: MakeSnap);
+
+            string[] fiveMaps = ["bigmap", "tarkovstreets", "shoreline", "laboratory", "labyrinth"];
+            MongoId[] tracked =
+            [
+                BalanceConstants.StandardJacketTemplateId,
+                BalanceConstants.LabyrinthJacketTemplateId,
+                BalanceConstants.FilingCabinetDrawerTemplateId,
+                BalanceConstants.StandardDuffleBagTemplateId,
+                BalanceConstants.StandardSafeTemplateId,
+                BalanceConstants.StandardDeadScavTemplateId,
+                BalanceConstants.LabyrinthDeadScavTemplateId,
+                BalanceConstants.ExcludedCashOnlyTellerSafeBankId,
+            ];
+
+            // 1. Exact 1:1 StaticLoot & LooseLoot pool parity (DebugLogs=false vs DebugLogs=true) across all 5 maps
+            foreach (string map in fiveMaps)
+            {
+                Location locOff = harnessOff.LocationTable.GetLocation(map)!;
+                Location locOn = harnessOn.LocationTable.GetLocation(map)!;
+
+                var staticOff = locOff.StaticLoot!.Value!;
+                var staticOn = locOn.StaticLoot!.Value!;
+                Assert.Equal(staticOff.Count, staticOn.Count);
+                foreach (var (cid, detailsOff) in staticOff)
+                {
+                    StaticLootDetails detailsOn = staticOn[cid];
+                    Assert.Equal(
+                        (detailsOff.ItemCountDistribution ?? []).Select(static c => (c.Count, c.RelativeProbability)),
+                        (detailsOn.ItemCountDistribution ?? []).Select(static c => (c.Count, c.RelativeProbability)));
+                    Assert.Equal(
+                        (detailsOff.ItemDistribution ?? []).Select(static d => (d.Tpl, d.RelativeProbability)),
+                        (detailsOn.ItemDistribution ?? []).Select(static d => (d.Tpl, d.RelativeProbability)));
+                }
+
+                var looseOff = locOff.LooseLoot!.Value!.Spawnpoints!.ToArray();
+                var looseOn = locOn.LooseLoot!.Value!.Spawnpoints!.ToArray();
+                Assert.Equal(looseOff.Length, looseOn.Length);
+                for (int i = 0; i < looseOff.Length; i++)
+                {
+                    Assert.Equal(looseOff[i].LocationId, looseOn[i].LocationId);
+                    Assert.Equal(looseOff[i].Probability, looseOn[i].Probability);
+                    Assert.Equal(
+                        (looseOff[i].ItemDistribution ?? []).Select(static d => (d.ComposedKey?.Key, d.RelativeProbability)),
+                        (looseOn[i].ItemDistribution ?? []).Select(static d => (d.ComposedKey?.Key, d.RelativeProbability)));
+                }
+            }
+
+            // 2. Receipt purity audit (0 RandomUtil calls & 0 loot mutations) + live SimulateWholeRaids 1:1 accounting parity
+            var headerRegex = new Regex(
+                @"^\s*Spawned Keys \((?<tot>\d+) total: (?<ctr>\d+) container, (?<loose>\d+) loose \| Common:(?<c>\d+), Rare:(?<r>\d+), SuperRare:(?<sr>\d+), Apex:(?<a>\d+), Card:(?<card>\d+)(?: \| \+(?<hdrRem>\d+) other keys across (?<hdrTpls>\d+) templates)?\):",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            var bulletRegex = new Regex(
+                @"^\s*\*\s+(?!\(\+)(?<name>.+?)\s+x(?<copies>\d+)\s+\[",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            var lineOverflowRegex = new Regex(
+                @"^\s*\*\s+\(\+(?<lineRem>\d+) other keys across (?<lineTpls>\d+) templates\)",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+            using var purityAudit = new ReceiptPurityAuditScope();
+            bool sawUser1000Tag = false;
+            bool sawUserZeroTag = false;
+
+            foreach (string map in fiveMaps)
+            {
+                // Single-raid purity audit on harnessOff + harnessOn
+                List<SpawnpointTemplate> lootOff = harnessOff.Generator.GenerateLocationLoot(map);
+                Assert.NotEmpty(lootOff);
+                Assert.Empty(harnessOff.ReceiptLogEntries);
+
+                harnessOn.ClearReceiptLogs();
+                ReceiptPurityAuditScope.Reset();
+                List<SpawnpointTemplate> lootOn = harnessOn.Generator.GenerateLocationLoot(map);
+                Assert.NotEmpty(lootOn);
+                Assert.Equal(0, ReceiptPurityAuditScope.RandomCallsDuringReceipt);
+                var preSnap = ReceiptPurityAuditScope.PreReceiptLootSnapshot;
+                Assert.NotNull(preSnap);
+                var postSnap = ReceiptPurityAuditScope.SnapshotLoot(lootOn);
+                Assert.Equal(preSnap!.Count, postSnap.Count);
+                for (int i = 0; i < preSnap.Count; i++)
+                {
+                    Assert.Equal(preSnap[i].Id, postSnap[i].Id);
+                    Assert.Equal(preSnap[i].IsContainer, postSnap[i].IsContainer);
+                    Assert.Equal(preSnap[i].Items, postSnap[i].Items);
+                }
+
+                // Multi-raid SimulateWholeRaids 1:1 receipt accounting parity (4 raids/map = 20 live whole raids)
+                harnessOn.ClearReceiptLogs();
+                const int raidCount = 4;
+                WholeRaidSummaryStats stats = harnessOn.SimulateWholeRaids(map, raidCount, tracked);
+                Assert.Equal(0, stats.CappedWorldKeyContainerDrops);
+                Assert.Equal(0, stats.Guardrails.SafeCommonRandomKeys);
+                Assert.Equal(0, stats.Guardrails.ExcludedSafeBankKeys);
+                Assert.Empty(harnessOn.ContainerLogEntries);
+                Assert.Empty(harnessOn.LooseLogEntries);
+
+                string[] receipts = harnessOn.ReceiptLogEntries
+                    .Where(static e => e.Level == "Info")
+                    .Select(static e => e.Message)
+                    .ToArray();
+                Assert.Equal(raidCount, receipts.Length);
+
+                int sumTot = 0;
+                int sumCtr = 0;
+                int sumLoose = 0;
+                int sumC = 0;
+                int sumR = 0;
+                int sumSr = 0;
+                int sumA = 0;
+                int sumCard = 0;
+
+                foreach (string receipt in receipts)
+                {
+                    string[] lines = receipt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                    Assert.InRange(lines.Length, 10, 25);
+                    Assert.Contains("| overrides=6 excl, 8 mult", lines[1], StringComparison.Ordinal);
+                    Assert.Contains("Quest=3.00x (0 active)", receipt, StringComparison.Ordinal);
+                    Assert.DoesNotContain("Dorm room 206", receipt, StringComparison.Ordinal);
+                    Assert.DoesNotContain("User-1.00x", receipt, StringComparison.Ordinal);
+
+                    if (map == "bigmap")
+                    {
+                        Assert.Contains("Floor=[DeadScav: Unknown key 1.30% ACTIVE]", receipt, StringComparison.Ordinal);
+                    }
+
+                    if (receipt.Contains(", User-1000.00x]", StringComparison.Ordinal))
+                    {
+                        sawUser1000Tag = true;
+                    }
+
+                    if (receipt.Contains(", User-0.00x]", StringComparison.Ordinal))
+                    {
+                        sawUserZeroTag = true;
+                    }
+
+                    Match hm = headerRegex.Match(receipt);
+                    Assert.True(hm.Success, $"Missing Spawned Keys header on '{map}':\n{receipt}");
+
+                    int tot = int.Parse(hm.Groups["tot"].Value, CultureInfo.InvariantCulture);
+                    int ctr = int.Parse(hm.Groups["ctr"].Value, CultureInfo.InvariantCulture);
+                    int loose = int.Parse(hm.Groups["loose"].Value, CultureInfo.InvariantCulture);
+                    int c = int.Parse(hm.Groups["c"].Value, CultureInfo.InvariantCulture);
+                    int r = int.Parse(hm.Groups["r"].Value, CultureInfo.InvariantCulture);
+                    int sr = int.Parse(hm.Groups["sr"].Value, CultureInfo.InvariantCulture);
+                    int a = int.Parse(hm.Groups["a"].Value, CultureInfo.InvariantCulture);
+                    int card = int.Parse(hm.Groups["card"].Value, CultureInfo.InvariantCulture);
+
+                    int remCopies = 0;
+                    if (hm.Groups["hdrRem"].Success)
+                    {
+                        remCopies = int.Parse(hm.Groups["hdrRem"].Value, CultureInfo.InvariantCulture);
+                    }
+                    else
+                    {
+                        Match lm = lineOverflowRegex.Match(receipt);
+                        if (lm.Success)
+                        {
+                            remCopies = int.Parse(lm.Groups["lineRem"].Value, CultureInfo.InvariantCulture);
+                        }
+                    }
+
+                    MatchCollection bullets = bulletRegex.Matches(receipt);
+                    int shownCopies = bullets.Sum(static m => int.Parse(m.Groups["copies"].Value, CultureInfo.InvariantCulture));
+
+                    Assert.Equal(tot, ctr + loose);
+                    Assert.Equal(tot, c + r + sr + a + card);
+                    Assert.Equal(tot, shownCopies + remCopies);
+
+                    sumTot += tot;
+                    sumCtr += ctr;
+                    sumLoose += loose;
+                    sumC += c;
+                    sumR += r;
+                    sumSr += sr;
+                    sumA += a;
+                    sumCard += card;
+                }
+
+                // Exact 1:1 parity between live RaidLootReceiptFeature receipts and RealSptRaidEngineHarness.SimulateWholeRaids!
+                Assert.Equal(stats.TotalKeys, sumTot);
+                Assert.Equal(stats.ContainerCopies, sumCtr);
+                Assert.Equal(stats.LooseCopies, sumLoose);
+                Assert.Equal(stats.TotalRarity, new RealRaidRarityBreakdown(sumC, sumR, sumSr, sumA, sumCard));
+
+                _output.WriteLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"[ReceiptParity] {map,-13} ({raidCount}r) | exact 1:1 tot={sumTot} (ctr={sumCtr}, loose={sumLoose}) | C={sumC} R={sumR} SR={sumSr} A={sumA} Card={sumCard}"));
+            }
+
+            Assert.True(sawUser1000Tag, "Expected at least one spawned key tagged with User-1000.00x across the 5 maps.");
+            Assert.True(sawUserZeroTag, "Expected at least one guaranteed/forced excluded key (e.g. Skybridge/Relaxation/Labs residential) tagged with User-0.00x.");
+
+            // Zero LocationLootGenerator warnings or errors across both harnesses
+            Assert.DoesNotContain(harnessOff.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
+            Assert.DoesNotContain(harnessOn.GeneratorLogEntries, static e => e.Level is "Warning" or "Error");
+            Assert.DoesNotContain(harnessOff.GeneratorLogEntries, static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(harnessOn.GeneratorLogEntries, static e => e.Message.Contains("composed key", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {

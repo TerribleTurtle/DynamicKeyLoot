@@ -225,13 +225,26 @@ public static class ConfigLoader
             }
             else
             {
-                if (baseKeys != null && !baseKeys.Contains(kvp.Key))
+                if (baseKeys != null)
                 {
-                    string? baseMatch = baseKeys.FirstOrDefault(bk => string.Equals(bk, kvp.Key, StringComparison.OrdinalIgnoreCase));
-                    if (baseMatch != null)
+                    string trimmedOverlayKey = kvp.Key.Trim();
+                    List<string>? matches = null;
+                    foreach (string bk in baseKeys)
                     {
-                        target.Remove(baseMatch);
-                        baseKeys.Remove(baseMatch);
+                        if (string.Equals(bk.Trim(), trimmedOverlayKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matches ??= [];
+                            matches.Add(bk);
+                        }
+                    }
+
+                    if (matches != null)
+                    {
+                        foreach (string match in matches)
+                        {
+                            target.Remove(match);
+                            baseKeys.Remove(match);
+                        }
                     }
                 }
 

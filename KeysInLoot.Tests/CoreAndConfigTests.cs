@@ -1991,6 +1991,42 @@ public sealed class CoreAndConfigTests
             Assert.True(fallbackToBase.IsKeyExcluded(dorm314));
             Assert.Equal(5.0, fallbackToBase.GetUserKeyMultiplier(dorm206));
             Assert.Contains(badOverlayRecorder.Entries, static e => e.Level == "Warning" && e.Message.Contains("config.user.jsonc", StringComparison.Ordinal));
+
+            // Base config with duplicate hex casings & whitespace-padded IDs: user null-clear or override removes all matching siblings
+            File.WriteAllText(
+                configPath,
+                $$$"""
+                {
+                  "configVersion": 4,
+                  "enabled": true,
+                  "preset": "Balanced",
+                  "keyMultipliers": {
+                    "{{{dorm206.ToString().ToUpperInvariant()}}}": 3.0,
+                    "{{{dorm206}}}": 2.0,
+                    " {{{labsCard}}} ": 4.0
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            File.WriteAllText(
+                userConfigPath,
+                $$$"""
+                {
+                  "keyMultipliers": {
+                    "{{{dorm206.ToString().ToUpperInvariant()}}}": null,
+                    "{{{labsCard}}}": 7.5
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            var (dupBaseLogger, dupBaseRecorder) = TestLoggerProxy.CreateRecording<ConfigProvider>();
+            ResolvedSettings dedupedOverlay = ConfigLoader.Load(tempDir, dupBaseLogger);
+            Assert.False(dedupedOverlay.KeyMultipliers.ContainsKey(dorm206));
+            Assert.Equal(1.0, dedupedOverlay.GetUserKeyMultiplier(dorm206));
+            Assert.Equal(7.5, dedupedOverlay.GetUserKeyMultiplier(labsCard));
+            Assert.DoesNotContain(dupBaseRecorder.Entries, static e => e.Level is "Warning" or "Error");
         }
         finally
         {
