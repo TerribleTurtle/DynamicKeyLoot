@@ -1,6 +1,17 @@
 # Building, Testing & Releasing
 
-Developer workflow for building, testing, and packaging Keys In Loot. For gameplay docs and math details, see [README.md](README.md) and [docs/how-it-works.md](docs/how-it-works.md).
+Contributions, bug fixes, and pull requests are welcome. This guide covers the branch workflow, build and test commands, and release process for Keys In Loot. For gameplay docs and math details, see [README.md](README.md) and [docs/how-it-works.md](docs/how-it-works.md).
+
+## Pull requests
+
+Direct pushes to `main` are blocked. Open a pull request from a branch off up-to-date `main`:
+
+1. Create a short-lived branch using `feat/*`, `fix/*`, `docs/*`, `chore/*`, or `release/*`.
+2. Run the build and test commands below locally before pushing.
+3. Open a pull request against `main` using the PR template (`Summary`, `Why`, and `Testing`).
+4. Wait for the required `Build, Test & Verify Package (.NET 10)` check to pass, then squash-merge to keep `main` history linear.
+
+For larger balance or architecture changes, open an issue first so we can align on the approach before you write code.
 
 ## Prerequisites
 
