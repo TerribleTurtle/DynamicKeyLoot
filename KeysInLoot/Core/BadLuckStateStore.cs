@@ -223,7 +223,21 @@ public sealed class BadLuckStateStore : IBadLuckStateStore
         {
             string raw = File.ReadAllText(_stateFilePath, Encoding.UTF8);
             StateFileDto? dto = JsonSerializer.Deserialize<StateFileDto>(raw);
-            if (dto?.Profiles != null)
+            if (dto == null)
+            {
+                string? backupPath = TryBackupUnreadableStateFileUnsafe();
+                string backupNote = backupPath != null ? $" Backed up to '{backupPath}'." : string.Empty;
+                _logger.Warning(
+                    $"[KeysInLoot] Bad-Luck Protection state file '{_stateFilePath}' was empty or null; starting with clean dry-raid counters.{backupNote}");
+            }
+            else if (dto.SchemaVersion != CurrentStateSchemaVersion)
+            {
+                string? backupPath = TryBackupUnreadableStateFileUnsafe();
+                string backupNote = backupPath != null ? $" Backed up to '{backupPath}'." : string.Empty;
+                _logger.Warning(
+                    $"[KeysInLoot] Unsupported Bad-Luck Protection state schemaVersion {dto.SchemaVersion} (expected {CurrentStateSchemaVersion}) in '{_stateFilePath}'; starting with clean dry-raid counters.{backupNote}");
+            }
+            else if (dto.Profiles != null)
             {
                 foreach (var (rawProfileId, keyMap) in dto.Profiles)
                 {
@@ -251,12 +265,33 @@ public sealed class BadLuckStateStore : IBadLuckStateStore
         }
         catch (Exception ex)
         {
+            string? backupPath = TryBackupUnreadableStateFileUnsafe();
+            string backupNote = backupPath != null ? $" Backed up to '{backupPath}'." : string.Empty;
             _logger.Warning(
-                $"[KeysInLoot] Could not load Bad-Luck Protection state from '{_stateFilePath}' ({ex.Message}); starting with clean dry-raid counters.");
+                $"[KeysInLoot] Could not load Bad-Luck Protection state from '{_stateFilePath}' ({ex.Message}); starting with clean dry-raid counters.{backupNote}");
         }
 
         _profiles = loaded;
         return loaded;
+    }
+
+    private string? TryBackupUnreadableStateFileUnsafe()
+    {
+        string backupPath = _stateFilePath + ".bak";
+        try
+        {
+            if (File.Exists(_stateFilePath))
+            {
+                File.Move(_stateFilePath, backupPath, overwrite: true);
+                return backupPath;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"[KeysInLoot] Could not back up unreadable Bad-Luck Protection state file '{_stateFilePath}' to '{backupPath}': {ex.Message}");
+        }
+
+        return null;
     }
 
     private void SaveUnsafe(Dictionary<MongoId, Dictionary<MongoId, int>> profiles)
@@ -314,9 +349,10 @@ public sealed class BadLuckStateStore : IBadLuckStateStore
                         File.Delete(tmpPath);
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Best-effort cleanup of temp file
+                    _logger.Warning(
+                        $"[KeysInLoot] Failed cleaning up temporary Bad-Luck Protection state file '{tmpPath}': {ex.Message}");
                 }
             }
         }

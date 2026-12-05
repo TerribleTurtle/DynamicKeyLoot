@@ -361,10 +361,10 @@ public sealed class SessionRouteTracker : StaticRouter
                     bool isServerHost = !string.IsNullOrEmpty(serverId)
                                         && (string.Equals(serverId, targetSession.ToString(), StringComparison.OrdinalIgnoreCase)
                                             || (_fikaHostByServer.TryGetValue(serverId, out MongoId hostId) && hostId == targetSession));
-                    ClearFikaStateForSessionUnsafe(targetSession);
+                    ClearFikaStateForSessionUnsafe(targetSession, clearRaidLifecycle: false);
                     if (isServerHost)
                     {
-                        ClearFikaStateForServerUnsafe(serverId!);
+                        ClearFikaStateForServerUnsafe(serverId!, clearRaidLifecycle: false);
                     }
                 }
 
@@ -619,8 +619,10 @@ public sealed class SessionRouteTracker : StaticRouter
                     : null;
                 return RaidSnapshotProvider.IsFikaHeadless(memberCat, profile.ProfileInfo?.Username);
             }
-            catch
+            catch (Exception ex)
             {
+                _badLuckDeps.Logger.Warning(
+                    $"[KeysInLoot] Failed checking Headless profile status for session '{sessionId}': {ex.Message}");
                 return false;
             }
         }
@@ -638,34 +640,38 @@ public sealed class SessionRouteTracker : StaticRouter
             }
         }
 
-        private void ClearFikaStateForServerUnsafe(string serverId)
+        private void ClearFikaStateForServerUnsafe(string serverId, bool clearRaidLifecycle = true)
         {
             if (_fikaHostByServer.TryRemove(serverId, out MongoId hostId))
             {
-                ClearFikaStateForSessionUnsafe(hostId);
+                ClearFikaStateForSessionUnsafe(hostId, clearRaidLifecycle);
             }
 
             if (TemplateTraversal.TryParseMongoId(serverId, out MongoId serverMongoId))
             {
-                ClearFikaStateForSessionUnsafe(serverMongoId);
+                ClearFikaStateForSessionUnsafe(serverMongoId, clearRaidLifecycle);
             }
 
             foreach (KeyValuePair<MongoId, string> kv in _fikaServerBySession)
             {
                 if (string.Equals(kv.Value, serverId, StringComparison.OrdinalIgnoreCase))
                 {
-                    ClearFikaStateForSessionUnsafe(kv.Key);
+                    ClearFikaStateForSessionUnsafe(kv.Key, clearRaidLifecycle);
                 }
             }
         }
 
-        private void ClearFikaStateForSessionUnsafe(MongoId sessionId)
+        private void ClearFikaStateForSessionUnsafe(MongoId sessionId, bool clearRaidLifecycle = true)
         {
             _pendingFikaLobbyUtcBySession.TryRemove(sessionId, out _);
             _activeFikaMatchUtcBySession.TryRemove(sessionId, out _);
             _pendingFikaTransitUtcBySession.TryRemove(sessionId, out _);
-            _spectatorUtcBySession.TryRemove(sessionId, out _);
-            _activeRaidStartBySession.TryRemove(sessionId, out _);
+            if (clearRaidLifecycle)
+            {
+                _spectatorUtcBySession.TryRemove(sessionId, out _);
+                _activeRaidStartBySession.TryRemove(sessionId, out _);
+            }
+
             if (_fikaServerBySession.TryRemove(sessionId, out string? oldServerId)
                 && _fikaHostByServer.TryGetValue(oldServerId, out MongoId hostId)
                 && hostId == sessionId)

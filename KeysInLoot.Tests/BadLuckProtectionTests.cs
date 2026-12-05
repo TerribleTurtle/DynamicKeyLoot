@@ -70,12 +70,27 @@ public sealed class BadLuckProtectionTests
             var reloadedAfterPrune = new BadLuckStateStore(tempDir, TestLoggerProxy.Create<BadLuckStateStore>());
             Assert.Equal(0, reloadedAfterPrune.GetDryRaids(playerA, key1));
 
-            // Corrupt JSON recovers safely with a warning
-            File.WriteAllText(System.IO.Path.Combine(tempDir, "bad_luck_state.json"), "{ invalid json !!!");
+            // Corrupt JSON recovers safely with a warning and backs up the unreadable file
+            string statePath = System.IO.Path.Combine(tempDir, "bad_luck_state.json");
+            string backupPath = statePath + ".bak";
+            const string corruptPayload = "{ invalid json !!!";
+            File.WriteAllText(statePath, corruptPayload);
             var (corruptLogger, corruptRecorder) = TestLoggerProxy.CreateRecording<BadLuckStateStore>();
             var recovered = new BadLuckStateStore(tempDir, corruptLogger);
             Assert.Equal(0, recovered.GetDryRaids(playerA, key1));
             Assert.Contains(corruptRecorder.Entries, static e => e.Level == "Warning");
+            Assert.True(File.Exists(backupPath));
+            Assert.Equal(corruptPayload, File.ReadAllText(backupPath));
+
+            // Unsupported future schemaVersion warns, backs up, and starts clean
+            string unsupportedPayload = $$$$"""{"schemaVersion":99,"profiles":{"{{{{playerA}}}}":{"{{{{key1}}}}":7}}}""" ;
+            File.WriteAllText(statePath, unsupportedPayload);
+            var (versionLogger, versionRecorder) = TestLoggerProxy.CreateRecording<BadLuckStateStore>();
+            var versionRecovered = new BadLuckStateStore(tempDir, versionLogger);
+            Assert.Equal(0, versionRecovered.GetDryRaids(playerA, key1));
+            Assert.Contains(versionRecorder.Entries, static e => e.Level == "Warning");
+            Assert.True(File.Exists(backupPath));
+            Assert.Equal(unsupportedPayload, File.ReadAllText(backupPath));
         }
         finally
         {
@@ -374,6 +389,33 @@ public sealed class BadLuckProtectionTests
             await tracker.HandleStaticAsync("/client/match/local/end", """{"serverId":"bigmap.Pmc.1733391253","results":{"result":0,"playTime":300}}""", headlessId, "{}", CancellationToken.None);
             Assert.Equal(0, store.GetDryRaids(headlessId, chek15Id));
 
+            // FIKA leave-before-end ordering: host and guest send /fika/raid/leave BEFORE /client/match/local/end
+            // Both non-spectators must still record their dry raids, while a leaving spectator stays skipped!
+            int soloBeforeLeaveOrder = store.GetDryRaids(soloId, chek15Id);
+            int guestBeforeLeaveOrder = store.GetDryRaids(guestId, chek15Id);
+            int guestSpecBeforeLeaveOrder = store.GetDryRaids(guestSpecId, chek15Id);
+
+            await tracker.HandleStaticAsync("/fika/raid/create", $$$"""{"serverId":"{{{soloId}}}"}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","playerSide":"Pmc"}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/fika/raid/join", $$$"""{"serverId":"{{{soloId}}}","profileId":"{{{guestId}}}"}""", guestId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","playerSide":"Pmc","sptSkipLootGeneration":true}""", guestId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/fika/raid/join", $$$"""{"serverId":"{{{soloId}}}","profileId":"{{{guestSpecId}}}"}""", guestSpecId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","playerSide":"Pmc","sptSkipLootGeneration":true}""", guestSpecId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/fika/update/addplayer", $$$"""{"serverId":"{{{soloId}}}","profileId":"{{{guestSpecId}}}","isSpectator":true}""", guestSpecId, "{}", CancellationToken.None);
+
+            // Host leaves first (clearing server FIKA mappings), then guest and spectator leave, THEN /end arrives for all three
+            await tracker.HandleStaticAsync("/fika/raid/leave", $$$"""{"serverId":"{{{soloId}}}","profileId":"{{{soloId}}}"}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/fika/raid/leave", $$$"""{"serverId":"{{{soloId}}}","profileId":"{{{guestId}}}"}""", guestId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/fika/raid/leave", $$$"""{"serverId":"{{{soloId}}}","profileId":"{{{guestSpecId}}}"}""", guestSpecId, "{}", CancellationToken.None);
+
+            await tracker.HandleStaticAsync("/client/match/local/end", """{"serverId":"bigmap.Pmc.1733391260","results":{"result":0,"playTime":300}}""", soloId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/end", """{"serverId":"bigmap.Pmc.1733391260","results":{"result":0,"playTime":300}}""", guestId, "{}", CancellationToken.None);
+            await tracker.HandleStaticAsync("/client/match/local/end", """{"serverId":"bigmap.Pmc.1733391260","results":{"result":0,"playTime":300}}""", guestSpecId, "{}", CancellationToken.None);
+
+            Assert.Equal(soloBeforeLeaveOrder + 1, store.GetDryRaids(soloId, chek15Id));
+            Assert.Equal(guestBeforeLeaveOrder + 1, store.GetDryRaids(guestId, chek15Id));
+            Assert.Equal(guestSpecBeforeLeaveOrder, store.GetDryRaids(guestSpecId, chek15Id));
+
             // 2f. badLuckIncludeScavRaids: false ignores Scav raids
             var noScavCfg = new ConfigProvider(ConfigLoader.Resolve(new KeysInLootConfig
             {
@@ -385,7 +427,7 @@ public sealed class BadLuckProtectionTests
                 SptDatabaseLoader.CreateSptJsonUtil(), noScavCfg, keyCatalog, env.TemplateTable, saveServer, store, TestLoggerProxy.Create<SessionRouteTracker>());
             await noScavTracker.HandleStaticAsync("/client/match/local/start", """{"location":"bigmap","playerSide":"Savage"}""", soloId, "{}", CancellationToken.None);
             await noScavTracker.HandleStaticAsync("/client/match/local/end", """{"serverId":"bigmap.Savage 1733391299","results":{"result":0,"playTime":400}}""", soloId, "{}", CancellationToken.None);
-            Assert.Equal(4, store.GetDryRaids(soloId, chek15Id));
+            Assert.Equal(soloBeforeLeaveOrder + 1, store.GetDryRaids(soloId, chek15Id));
         }
         finally
         {

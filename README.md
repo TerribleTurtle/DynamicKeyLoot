@@ -13,7 +13,7 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
 - Lifted world key spawns: Static world spawns below 0.3% rise along a smooth curve toward each preset's cap. Generous spawns are never boosted higher, and mixed GPU or LedX spots keep 100% of their non-key drop share.
 - Protected key spawns: Focused vanilla container quest spawns (like Customs Dead Scav's *Unknown key*) stay active while unowned, even at 0x global or map multipliers (unless you explicitly exclude that key). Single-copy (1-per-raid) world keys (*Relaxation*, *Skybridge*, *Labs residential*) stay out of containers so a container roll never eats their world spawn.
 - Solo and FIKA co-op: Install on the server only. Solo raids isolate your profile automatically; FIKA co-op raids (including Headless hosts and transits) combine all active players in your squad.
-- Optional key-hunting helpers (off by default): Focus unowned keys starred on your in-game EFT Wishlist (with an 8-key anti-inflation cap) or ramp odds for stubborn active quest keys across dry raids while leaving Marked keys and Colored Keycards untouched by default.
+- Optional key-hunting helpers (off by default): Focus unowned keys starred on your in-game EFT Wishlist (with an 8-key cap) or ramp odds for stubborn active quest keys across dry raids while leaving Marked keys and Colored Keycards untouched by default.
 
 ## Install
 
@@ -70,7 +70,7 @@ Everyday settings sit at the top of `config.jsonc` and work on every preset (put
 | `spawnWeightMultiplier` | `1.0` | Scales container key odds globally (`1.5` gives about 35% to 48% more keys; `0.5` cuts them roughly in half). |
 | `banKeysFromFlea` / `banKeysFromFence` | `false` | Blocks all cataloged keys and keycards from the Flea Market or Fence for self-found runs without disabling the rest of the Flea. |
 | `enableWishlistKeyBoost` / `wishlistKeyBoostMultiplier` | `false` / `2.5` | Boosts unowned keys and keycards starred on your in-game EFT Wishlist (pauses once owned, wakes back up at 2 or fewer uses, and tapers past 8 keys). |
-| `enableBadLuckProtection` / `badLuck*` | `false` / `3`, `0.5`, `5.0` | Ramps drop odds for active quest keys you still need after consecutive dry raids (`badLuckGraceRaids`, `badLuckStepPerRaid`, `badLuckMaxMultiplier`, `badLuckIncludeScavRaids`, `badLuckIncludeJackpotKeys`). |
+| `enableBadLuckProtection` / `badLuck*` | `false` | Ramps odds for active quest keys after 3 dry raids (+0.5x per raid up to 5.0x; see options below). |
 | `mapMultipliers` | `customs: 1.20`, `laboratory: 1.25`, `labyrinth: 1.25` | Per-map container multipliers using map slugs, EFT internal IDs, or modded map IDs. |
 | `excludedKeys` / `keyMultipliers` | `[]` / `{}` | Exclude specific keys or scale their odds (`0.0` to `1000.0`) across containers and random world spawns. |
 | `debugLogs` | `false` | Logs a short per-raid loot receipt (session mode, active rules, container/loose stats, and spawned keys). |
@@ -99,8 +99,9 @@ If a quest key refuses to drop across several raids, turn on Bad-Luck Protection
 
 After 3 eligible dry raids without getting the key (`badLuckGraceRaids`), each dry raid after that adds +0.5x (`badLuckStepPerRaid`) up to 5.0x (`badLuckMaxMultiplier`). Boosted keys also get a higher combined multiplier cap (at least 30x instead of 15x) so stacked quest, wishlist, and bad-luck boosts don't get clipped early. Dry-raid counters persist across server restarts in `state/bad_luck_state.json`, and nothing is written while it's off.
 
-- What counts and what resets: Survived and Transit raids always count; Killed and MIA raids count if you spend at least 3 minutes in raid (Left, Runner, quick deaths, FIKA spectators, and Headless hosts are ignored). Player Scav raids count toward your active PMC quests by default (`badLuckIncludeScavRaids: true`). A key's streak resets when you extract a Found-in-Raid copy, ship one via BTR or Transit, die with a newly found copy in your secure container for a non-FiR quest, already own enough qualifying copies before raid start, finish the quest, or hand the key in mid-quest.
-- Jackpot guardrail: Colored and Storage Keycards plus all 7 Marked keys stay excluded by default (`badLuckIncludeJackpotKeys: false`). All 67 other quest keys stay covered, including *Chekannaya 15* and 1-use progression keys (*Rusted bloody*, *Car dealership closed*, *Labrys*, and *Labs access*).
+- What counts: Survived and Transit raids always count. Killed and MIA raids count once you spend at least 3 minutes in raid (Left, Runner, quick deaths, FIKA spectators, and Headless hosts are ignored). Player Scav raids count toward your active PMC quests by default (`badLuckIncludeScavRaids: true`).
+- What resets a streak: Extracting a Found-in-Raid copy, shipping one via BTR or Transit, dying with a newly found copy in your secure container (for quests that don't require Found-in-Raid), already owning enough copies before raid start, finishing the quest, or handing the key in mid-quest.
+- Jackpot keys: Colored and Storage Keycards plus all 7 Marked keys stay excluded by default (`badLuckIncludeJackpotKeys: false`). All 67 other quest keys stay covered, including *Chekannaya 15* and 1-use progression keys (*Rusted bloody*, *Car dealership closed*, *Labrys*, and *Labs access*).
 - FIKA co-op: Uses the highest dry streak among squadmates who need the key. The boost pauses (without wiping personal streaks) if another active teammate owns a usable copy, unless the player who needs it still has an incomplete Found-in-Raid quest condition.
 
 ### Exclude or boost specific keys
@@ -147,7 +148,7 @@ How overrides merge (comments and trailing commas work; `configVersion` is optio
 
 - Nested objects (`mapMultipliers`, `containerMultipliers`, `keyMultipliers`, `custom`) merge key by key, so adding `"woods": 1.5` keeps Customs, Labs, and Labyrinth at their defaults. Set a key ID to `null` in `keyMultipliers` to clear a base entry; use `1.0` instead of `null` in `mapMultipliers` or `containerMultipliers`.
 - Arrays like `excludedKeys` replace the base list wholesale (use `"excludedKeys": []` to clear base exclusions).
-- Setting a Section 3 smart-rule option (like `enableLevelScaling` or `ownedKeyMultiplier`) to `null` resets it to your active preset's default (Section 1 and Section 2 toggles and multipliers must use explicit values, not `null`).
+- Setting a Section 3 smart-rule option (like `enableLevelScaling` or `ownedKeyMultiplier`) to `null` resets it to your active preset's default. Section 1 and Section 2 settings need explicit values, not `null`.
 
 If `config.user.jsonc` has a syntax or type error, the server logs a warning, leaves both files untouched, and falls back to `config.jsonc`.
 
