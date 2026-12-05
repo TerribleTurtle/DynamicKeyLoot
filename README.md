@@ -68,11 +68,24 @@ Everyday settings sit at the top of `config.jsonc` and work on every preset (put
 | `preset` | `"Balanced"` | `"Hardcore"`, `"Balanced"`, `"Casual"`, `"Maniac"`, or `"Custom"`. |
 | `spawnWeightMultiplier` | `1.0` | Scales container key odds globally (`1.5` gives about 35% to 48% more keys; `0.5` cuts them roughly in half). |
 | `banKeysFromFlea` / `banKeysFromFence` | `false` | Blocks all cataloged keys and keycards from the Flea Market or Fence for self-found runs without disabling the rest of the Flea. |
+| `enableWishlistKeyBoost` / `wishlistKeyBoostMultiplier` | `false` / `2.5` | Opt-in helper that boosts unowned keys and keycards starred on your in-game EFT Wishlist (pauses once owned, wakes up at `<= 2` uses left, and tapers smoothly past 8 unowned keys). |
 | `mapMultipliers` | `customs: 1.20`, `laboratory: 1.25`, `labyrinth: 1.25` | Per-map container multipliers using map slugs, EFT internal IDs, or modded map IDs. |
 | `excludedKeys` / `keyMultipliers` | `[]` / `{}` | Exclude specific keys or scale their odds (`0.0` to `1000.0`) across containers and random world spawns. |
 | `debugLogs` | `false` | Logs a short per-raid loot receipt (session mode, active rules, container/loose stats, and spawned keys). |
 
 Open `config.jsonc` for inline comments and editor autocomplete covering all 13 map slugs, per-container multipliers, per-key overrides, smart-rule overrides, and `Custom` mode.
+
+### Focus your in-game Wishlist keys (optional)
+
+If you prefer starring target keys in-game instead of editing key IDs by hand, enable Wishlist Key Focus in `config.user.jsonc` (or `config.jsonc`):
+
+```jsonc
+{ "enableWishlistKeyBoost": true }
+```
+
+- Boosts any cataloged key or keycard on your EFT Wishlist by `wishlistKeyBoostMultiplier` (`2.5x` default) while you lack a usable copy, pauses automatically once you own one, and wakes back up when a multi-use copy drops to `2` or fewer uses left (including Marked keys and Keycards).
+- EFT shares one wishlist across manual Flea/Handbook stars and Hideout auto-wishlist items. Non-key barter items are ignored automatically, and starring more than `8` unowned eligible keys smoothly tapers the per-key bonus so bulk wishlists cannot inflate container/world key volume or dilute FIKA teammates.
+- Preset guardrails stay intact: Colored Keycards stay Safe/world-only on `Hardcore` and `Balanced`, single-copy (`1`-per-raid) world keys stay out of containers, and mixed valuable world spots (such as Marked keys on mixed valuable pools) shift key-vs-key share without replacing GPUs or LedXs.
 
 ### Exclude or boost specific keys
 
@@ -126,7 +139,7 @@ If `config.user.jsonc` has a syntax or type error, the server logs a warning, le
 
 - Works out of the box: SVM, UnbreakableKeys, Live Flea Prices, Cultist Circle mods, Item Limits Begone, Gilded Key Storage, Keymaster, WTT-CommonLib (custom maps and keys), SAIN, BigBrain, Waypoints, Questing Bots, Acid's Bot Systems, BetterKeys, UI Fixes, MoreCheckmarks, Show Me The Money, and Dynamic Maps.
 - Quick notes:
-  - *Project FIKA:* Server host only. Combines players active in the last 20 minutes (ignoring Headless hosts and logged-out profiles), averages party level, cuts duplicates only when everyone owns a usable copy, and boosts quests needed by any active player. Returns to solo isolation after leaving co-op.
+  - *Project FIKA:* Server host only. Combines players active in the last 20 minutes (ignoring Headless hosts and logged-out profiles), averages party level, cuts duplicates only when everyone owns a usable copy, and boosts active quest or opt-in wishlist keys needed by any active player (with per-player anti-dilution caps on wishlists). Returns to solo isolation after leaving co-op.
   - *Loot overhauls (LotsOfLootRedux, CustomLootPool, UltimateLootEditor):* Keys scale alongside global loot multipliers; lower `spawnWeightMultiplier` (e.g. `0.5`) or pick `Hardcore` if you want extra general loot without extra keys. On LotsOfLootRedux, keep `NormalizedStaticLootConfig` and `NormalizedLooseLootConfig` at `false` so custom rarity weights don't get flattened.
 - Not compatible: Other mods that directly overwrite container key tables, such as KeyHunter.
 
