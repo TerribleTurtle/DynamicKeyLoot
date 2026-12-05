@@ -54,7 +54,7 @@ In vanilla Tarkov, 37 tradable keys and keycards never spawn in any static conta
 How the presets differ:
 
 - Level scaling keeps total keys per 100 containers flat from Level 1 onward, while rare keys, Marked keys, and keycards ramp up to full drop rates by the level listed above (`Maniac` gives full odds immediately at Level 1).
-- `Balanced` and `Casual` cut repeat drops of standard multi-use keys in your stash while sparing keycards, 1-use keys, and rare limited-use keys. `Hardcore` and `Maniac` leave duplicates on for Therapist sales and Cultist Circle sacrifices; current-map doors get boosted on every preset (2.2x Hardcore, 1.6x Balanced and Maniac, 3x Casual), as do active unowned quest keys (2x Hardcore, 3x Balanced and Maniac, 4x Casual, automatically stopping once a quest finishes or a handover key is turned in mid-quest).
+- `Balanced` and `Casual` cut repeat drops of standard multi-use keys in your stash while sparing keycards, 1-use keys, and rare limited-use keys. `Hardcore` and `Maniac` leave duplicates on for Therapist sales and Cultist Circle sacrifices; current-map doors get boosted on every preset (2.2x Hardcore, 1.6x Balanced and Maniac, 3x Casual), as do active unowned quest keys (2x Hardcore, 3x Balanced and Maniac, 4x Casual; stops once a quest finishes or you turn in a handover key mid-quest).
 - `Casual` adds a 28% chance of 2-item Jacket rolls on the standard 2x2 grid and unlocks all 7 rare 10-use keycards (Colored Labs cards plus TerraGroup Storage Room) in all containers. `Maniac` is a classic 1.7.0 tribute: it expands Jackets to 3x3 and uses multi-item rolls across Jackets, Duffle Bags, and Dead Scavs so its ~1.2 keys per Jacket (~4.65% keycards and ~4% top-tier rare/Marked keys) keep 91% to 101% of standard barter loot while leaving Drawers at ~1 in 18.
 - Loose world spawns multiply ultra-low odds (3x Hardcore, 4x Balanced, 8x Casual and Maniac) up to a saturation cap (15% Hardcore and Balanced, 25% Casual and Maniac). A 0.06% spot moves to 0.18% on Hardcore, 0.24% on Balanced, and 0.47% on Casual and Maniac. Spots already at or above the cap are never boosted higher, though early-level scaling and duplicate reduction still apply to non-guaranteed spots.
 
@@ -69,7 +69,7 @@ Everyday settings sit at the top of `config.jsonc` and work on every preset (put
 | `spawnWeightMultiplier` | `1.0` | Scales container key odds globally (`1.5` gives about 35% to 48% more keys; `0.5` cuts them roughly in half). |
 | `banKeysFromFlea` / `banKeysFromFence` | `false` | Blocks all cataloged keys and keycards from the Flea Market or Fence for self-found runs without disabling the rest of the Flea. |
 | `enableWishlistKeyBoost` / `wishlistKeyBoostMultiplier` | `false` / `2.5` | Boosts unowned keys and keycards starred on your in-game EFT Wishlist (pauses once owned, wakes back up at 2 or fewer uses, and tapers past 8 keys). |
-| `enableBadLuckProtection` / `badLuck*` | `false` / `3`, `0.5`, `5.0` | Ramps drop odds for active unowned quest keys after consecutive dry raids (`badLuckGraceRaids`, `badLuckStepPerRaid`, `badLuckMaxMultiplier`, `badLuckIncludeScavRaids`, `badLuckIncludeJackpotKeys`). |
+| `enableBadLuckProtection` / `badLuck*` | `false` / `3`, `0.5`, `5.0` | Ramps drop odds for active quest keys you still need after consecutive dry raids (`badLuckGraceRaids`, `badLuckStepPerRaid`, `badLuckMaxMultiplier`, `badLuckIncludeScavRaids`, `badLuckIncludeJackpotKeys`). |
 | `mapMultipliers` | `customs: 1.20`, `laboratory: 1.25`, `labyrinth: 1.25` | Per-map container multipliers using map slugs, EFT internal IDs, or modded map IDs. |
 | `excludedKeys` / `keyMultipliers` | `[]` / `{}` | Exclude specific keys or scale their odds (`0.0` to `1000.0`) across containers and random world spawns. |
 | `debugLogs` | `false` | Logs a short per-raid loot receipt (session mode, active rules, container/loose stats, and spawned keys). |
@@ -90,17 +90,17 @@ Because EFT shares one wishlist across Flea, Handbook, and Hideout items, non-ke
 
 ### Active Quest Bad-Luck Protection (optional)
 
-If a quest key refuses to drop across several raids, turn on **Bad-Luck Protection** in `config.user.jsonc` (or `config.jsonc`):
+If a quest key refuses to drop across several raids, turn on Bad-Luck Protection in `config.user.jsonc` (or `config.jsonc`):
 
 ```jsonc
 { "enableBadLuckProtection": true }
 ```
 
-After 3 eligible dry raids without extracting the key (`badLuckGraceRaids`), each additional dry raid adds `+0.5x` (`badLuckStepPerRaid`) up to `5.0x` (`badLuckMaxMultiplier`), with extra headroom (`30.0x` combined cap floor) so stacked quest and wishlist boosts aren't clipped early. Streaks persist across server restarts in `state/bad_luck_state.json` (nothing is written while disabled).
+After 3 eligible dry raids without getting the key (`badLuckGraceRaids`), each dry raid after that adds +0.5x (`badLuckStepPerRaid`) up to 5.0x (`badLuckMaxMultiplier`). Boosted keys also get a higher combined multiplier cap (at least 30x instead of 15x) so stacked quest, wishlist, and bad-luck boosts don't get clipped early. Dry-raid counters persist across server restarts in `state/bad_luck_state.json`, and nothing is written while it's off.
 
-- What counts and what resets: Survived and Transit raids always count; Killed and MIA raids count when you spend at least 3 minutes in raid (Left, Runner, quick deaths, FIKA spectators, and Headless hosts are ignored). Player Scav raids count for your active PMC quests by default (`badLuckIncludeScavRaids: true`). A key's streak resets when you extract a Found-in-Raid copy, send one via BTR/Transit, secure-container a copy for a non-FiR quest, own a qualifying copy before raid start, or hand the key in mid-quest.
-- Jackpot guardrail: Colored/Storage Keycards and all 7 Marked keys stay excluded by default (`badLuckIncludeJackpotKeys: false`), while all 67 other quest keys—including `Chekannaya 15` and 1-use progression keys (`Rusted bloody`, `Car dealership closed`, `Labrys`, `Labs access`)—remain covered.
-- FIKA co-op: Uses the highest dry streak among squadmates who need the key, pausing (without wiping personal streaks) if another active teammate owns a usable copy—unless the player who needs it still has an incomplete Found-in-Raid quest condition.
+- What counts and what resets: Survived and Transit raids always count; Killed and MIA raids count if you spend at least 3 minutes in raid (Left, Runner, quick deaths, FIKA spectators, and Headless hosts are ignored). Player Scav raids count toward your active PMC quests by default (`badLuckIncludeScavRaids: true`). A key's streak resets when you extract a Found-in-Raid copy, ship one via BTR or Transit, die with a newly found copy in your secure container for a non-FiR quest, already own enough qualifying copies before raid start, finish the quest, or hand the key in mid-quest.
+- Jackpot guardrail: Colored and Storage Keycards plus all 7 Marked keys stay excluded by default (`badLuckIncludeJackpotKeys: false`). All 67 other quest keys stay covered, including *Chekannaya 15* and 1-use progression keys (*Rusted bloody*, *Car dealership closed*, *Labrys*, and *Labs access*).
+- FIKA co-op: Uses the highest dry streak among squadmates who need the key. The boost pauses (without wiping personal streaks) if another active teammate owns a usable copy, unless the player who needs it still has an incomplete Found-in-Raid quest condition.
 
 ### Exclude or boost specific keys
 
